@@ -7,13 +7,53 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     base: './',
+    build: {
+      cssCodeSplit: false,
+      modulePreload: false,
+      rollupOptions: {
+        output: {
+          format: 'iife',
+          inlineDynamicImports: true,
+          entryFileNames: 'assets/game.js',
+          chunkFileNames: 'assets/[name].js',
+          assetFileNames: (assetInfo) => {
+            if (assetInfo.name && assetInfo.name.endsWith('.css')) {
+              return 'assets/game.css';
+            }
+            return 'assets/[name][extname]';
+          },
+        },
+      },
+    },
     plugins: [
       react(),
       tailwindcss(),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Also strips unused workspace screenshot uploads
-      // from dist/ so CrazyGames upload bundles stay minimal and fast.
+      // Convert built index.html script/style tags to classic defer script & plain stylesheet
+      // so dist/index.html runs both on CrazyGames CDN subpaths AND when opened directly via file://
+      {
+        name: 'crazygames-classic-html',
+        apply: 'build',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html) {
+            return html
+              .replace(
+                /<script\s+type="module"\s+crossorigin\s+src="([^"]+)"><\/script>/g,
+                '<script defer src="$1"></script>'
+              )
+              .replace(
+                /<script\s+type="module"\s+src="([^"]+)"><\/script>/g,
+                '<script defer src="$1"></script>'
+              )
+              .replace(
+                /<link\s+rel="stylesheet"\s+crossorigin\s+href="([^"]+)">/g,
+                '<link rel="stylesheet" href="$1">'
+              );
+          },
+        },
+      },
+      // Copies src/assets into dist/ and strips unused workspace screenshot uploads
+      // so CrazyGames upload bundles stay minimal and fast.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
