@@ -1,0 +1,6 @@
+{
+  "name": "RAGEBOUND",
+  "description": "Every Step Is a Trap. A minimalist 2D trap platformer featuring clever psychological hazards, responsive stick figure physics, and World 01: The Beginning.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
