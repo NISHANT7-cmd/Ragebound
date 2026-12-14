@@ -13,6 +13,7 @@ import { DeathOverlay } from './components/DeathOverlay';
 import { PauseModal } from './components/PauseModal';
 import { SettingsModal } from './components/SettingsModal';
 import { LevelCompleteModal } from './components/LevelCompleteModal';
+import { crazyGamesSdk } from './game/sdk/crazyGames';
 
 function detectTouchCapable(): boolean {
   if (typeof window === 'undefined') return false;
@@ -49,6 +50,8 @@ export default function App() {
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
   );
   const [completionInfo, setCompletionInfo] = useState<CompletionPayload | null>(null);
+  const [platformMuted, setPlatformMuted] = useState<boolean>(false);
+  const [adActive, setAdActive] = useState<boolean>(false);
 
   const [hud, setHud] = useState<RunHudSnapshot>(() => {
     const lvl = levelManager.getLevelById(saveManager.getData().currentLevelId) ?? levelManager.getAllLevels()[0];
@@ -90,10 +93,52 @@ export default function App() {
     }
   }, []);
 
-  // Sync audio settings on mount & when settings change
+  // Initialize CrazyGames HTML5 SDK v3 & sync platform audio mute setting
+  useEffect(() => {
+    void crazyGamesSdk.init();
+    const unsubMute = crazyGamesSdk.onMuteChange((muted) => {
+      setPlatformMuted(muted);
+    });
+    return () => {
+      unsubMute();
+      crazyGamesSdk.setGameplayActive(false);
+    };
+  }, []);
+
+  // Sync audio settings & external platform/ad mute state
   useEffect(() => {
     audioEngine.applySettings(saveData.settings);
   }, [saveData.settings]);
+
+  useEffect(() => {
+    audioEngine.setExternalMute(platformMuted || adActive);
+  }, [platformMuted, adActive]);
+
+  // Report active gameplay state to CrazyGames SDK accurately (start only while actively playing)
+  useEffect(() => {
+    const isActivelyPlaying =
+      screen === 'PLAYING' && hud.playState === 'ACTIVE' && !settingsOpen && !adActive;
+    crazyGamesSdk.setGameplayActive(isActivelyPlaying);
+  }, [screen, hud.playState, settingsOpen, adActive]);
+
+  // Prevent browser/iframe page scrolling on Space and Arrow keys across all screens (CrazyGames QA requirement)
+  useEffect(() => {
+    const preventScrollKeys = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (
+        e.code === 'Space' ||
+        e.code === 'ArrowUp' ||
+        e.code === 'ArrowDown' ||
+        e.code === 'ArrowLeft' ||
+        e.code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', preventScrollKeys, { passive: false });
+    return () => window.removeEventListener('keydown', preventScrollKeys);
+  }, []);
 
   // Start funny BGM cleanly on first user interaction anywhere in the app
   useEffect(() => {
@@ -190,6 +235,14 @@ export default function App() {
           );
           setSaveData(saveManager.getData());
           setCompletionInfo(info);
+          const isMajorMilestone =
+            info.level.id === 'w1-l20' ||
+            info.level.id === 'w2-l32' ||
+            info.level.id === 'w2-l40' ||
+            info.levelDeaths === 0;
+          if (isMajorMilestone) {
+            crazyGamesSdk.happytime();
+          }
         },
       },
       viewportModeRef.current
@@ -301,6 +354,7 @@ export default function App() {
   return (
     <div
       ref={rootRef}
+      onContextMenu={(e) => e.preventDefault()}
       className={`relative w-full h-full overflow-hidden select-none ${
         screen === 'PLAYING' ? playStageBg : 'bg-[#FAFAFA]'
       }`}
@@ -428,14 +482,26 @@ export default function App() {
                 nextLevel={completionInfo.nextLevel}
                 saveData={saveData}
                 onNextLevel={() => {
-                  if (completionInfo.nextLevel) {
-                    startLevel(completionInfo.nextLevel.id);
-                  }
+                  const nextId = completionInfo.nextLevel?.id;
+                  if (!nextId) return;
+                  crazyGamesSdk.requestMidgameAd({
+                    onAdStart: () => setAdActive(true),
+                    onAdComplete: () => {
+                      setAdActive(false);
+                      startLevel(nextId);
+                    },
+                  });
                 }}
                 onReplay={() => {
                   audioEngine.playUiClick();
-                  setCompletionInfo(null);
-                  engineRef.current?.restartLevelFresh();
+                  crazyGamesSdk.requestMidgameAd({
+                    onAdStart: () => setAdActive(true),
+                    onAdComplete: () => {
+                      setAdActive(false);
+                      setCompletionInfo(null);
+                      engineRef.current?.restartLevelFresh();
+                    },
+                  });
                 }}
                 onLevelSelect={handleGoToLevelSelect}
               />

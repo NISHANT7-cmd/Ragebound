@@ -9,6 +9,7 @@ export class AudioEngine {
   private sfxVolume = 0.75;
   private musicVolume = 0.35;
   private muted = false;
+  private externalMuted = false;
 
   private musicTimer: number | null = null;
   private musicActive = false;
@@ -76,9 +77,26 @@ export class AudioEngine {
     }
   }
 
+  private isEffectivelyMuted(): boolean {
+    return this.muted || this.externalMuted;
+  }
+
+  public setExternalMute(muted: boolean): void {
+    if (this.externalMuted === muted) return;
+    this.externalMuted = muted;
+    if (this.ctx) {
+      if (this.isEffectivelyMuted() && this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      } else if (!this.isEffectivelyMuted() && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+    }
+    this.syncMusicLoop();
+  }
+
   private syncMusicLoop(): void {
     const shouldPlay =
-      this.musicActive && !this.muted && this.musicVolume > 0.01 && this.ctx !== null;
+      this.musicActive && !this.isEffectivelyMuted() && this.musicVolume > 0.01 && this.ctx !== null;
 
     if (shouldPlay && this.musicTimer === null) {
       this.musicTimer = window.setInterval(() => {
@@ -91,7 +109,7 @@ export class AudioEngine {
   }
 
   private playMusicBeat(): void {
-    if (!this.ctx || this.ctx.state !== 'running' || this.muted || this.musicVolume <= 0.01) {
+    if (!this.ctx || this.ctx.state !== 'running' || this.isEffectivelyMuted() || this.musicVolume <= 0.01) {
       return;
     }
     const now = this.ctx.currentTime;
@@ -202,7 +220,9 @@ export class AudioEngine {
   }
 
   private canPlaySfx(): boolean {
-    return Boolean(this.ctx && this.ctx.state === 'running' && !this.muted && this.sfxVolume > 0.01);
+    return Boolean(
+      this.ctx && this.ctx.state === 'running' && !this.isEffectivelyMuted() && this.sfxVolume > 0.01
+    );
   }
 
   public playJump(): void {
